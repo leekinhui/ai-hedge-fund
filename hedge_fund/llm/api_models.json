@@ -38,5 +38,10 @@
     "display_name": "Gemini 3.1 Pro",
     "model_name": "gemini-3.1-pro-preview",
     "provider": "Google"
+  },
+  {
+    "display_name": "DeepSeek V4 Pro (OpenRouter)",
+    "model_name": "deepseek/deepseek-v4-pro",
+    "provider": "OpenRouter"
   }
 ]

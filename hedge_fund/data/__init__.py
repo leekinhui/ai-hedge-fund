@@ -2,6 +2,7 @@
 
 from hedge_fund.data.cached import CachedDataClient
 from hedge_fund.data.client import FDClient, FDClientError
+from hedge_fund.data.fmp_client import FMPClient, FMPClientError
 from hedge_fund.data.models import (
     CompanyFacts,
     CompanyNews,
@@ -25,6 +26,8 @@ __all__ = [
     "EarningsRecord",
     "FDClient",
     "FDClientError",
+    "FMPClient",
+    "FMPClientError",
     "Filing",
     "FinancialMetrics",
     "InsiderTrade",

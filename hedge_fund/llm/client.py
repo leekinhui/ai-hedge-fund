@@ -137,6 +137,13 @@ def make_llm(
             model=model, api_key=api_key, timeout=timeout, max_retries=1,
             base_url=(os.getenv("MOONSHOT_BASE_URL")
                       or "https://api.moonshot.ai/v1"))
+    elif provider == "OpenRouter":
+        # OpenRouter speaks the OpenAI wire format and fronts many providers'
+        # models (e.g. "deepseek/deepseek-v4-pro") behind one key.
+        from langchain_openai import ChatOpenAI
+        chat = ChatOpenAI(
+            model=model, api_key=api_key, timeout=timeout, max_retries=1,
+            base_url="https://openrouter.ai/api/v1")
     else:  # pragma: no cover - SUPPORTED_PROVIDERS is checked above
         raise ValueError(f"Unhandled provider {provider}")
 

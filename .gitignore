@@ -61,3 +61,5 @@ outputs/
 
 # Local-only release tooling
 scripts/release.sh
+# Added by code-review-graph
+.code-review-graph/
