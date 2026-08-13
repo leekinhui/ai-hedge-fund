@@ -112,8 +112,13 @@ class CachedDataClient:
     # ------------------------------------------------------------------
 
     def _key(self, method: str, params: dict) -> str:
+        # Provider is part of the key: different DataClient implementations
+        # (FDClient, FMPClient, ...) can shape the same (method, params) call
+        # differently, so switching providers must not silently reuse the
+        # other provider's cached rows.
+        provider = type(self._client).__name__
         canonical = json.dumps(params, sort_keys=True)
-        return hashlib.sha256(f"{method}|{canonical}".encode()).hexdigest()[:24]
+        return hashlib.sha256(f"{provider}|{method}|{canonical}".encode()).hexdigest()[:24]
 
     def _read(self, key: str) -> dict | None:
         if self._refresh:

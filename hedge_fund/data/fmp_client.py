@@ -17,6 +17,7 @@ from __future__ import annotations
 import logging
 import os
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import requests
 
@@ -126,30 +127,21 @@ class FMPClient:
         """
         fmp_period = "annual" if period == "annual" else "quarter"
         fetch_limit = max(limit * 3, 12)  # pad: filing_date filtering drops rows
+        params = {"symbol": ticker, "period": fmp_period, "limit": fetch_limit}
 
-        income = self._get("/income-statement", {
-            "symbol": ticker, "period": fmp_period, "limit": fetch_limit,
-        }) or []
+        # Four independent endpoints, same params — fire them concurrently
+        # instead of paying 4x the round-trip latency serially.
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            income_f = pool.submit(self._get, "/income-statement", params)
+            key_metrics_f = pool.submit(self._get, "/key-metrics", params)
+            ratios_f = pool.submit(self._get, "/ratios", params)
+            growth_f = pool.submit(self._get, "/financial-growth", params)
+            income = income_f.result() or []
+            key_metrics = {row["date"]: row for row in (key_metrics_f.result() or [])}
+            ratios = {row["date"]: row for row in (ratios_f.result() or [])}
+            growth = {row["date"]: row for row in (growth_f.result() or [])}
+
         filing_dates = {row["date"]: row.get("filingDate") for row in income}
-
-        key_metrics = {
-            row["date"]: row
-            for row in (self._get("/key-metrics", {
-                "symbol": ticker, "period": fmp_period, "limit": fetch_limit,
-            }) or [])
-        }
-        ratios = {
-            row["date"]: row
-            for row in (self._get("/ratios", {
-                "symbol": ticker, "period": fmp_period, "limit": fetch_limit,
-            }) or [])
-        }
-        growth = {
-            row["date"]: row
-            for row in (self._get("/financial-growth", {
-                "symbol": ticker, "period": fmp_period, "limit": fetch_limit,
-            }) or [])
-        }
 
         results: list[FinancialMetrics] = []
         for date, filing_date in filing_dates.items():
@@ -198,6 +190,8 @@ class FMPClient:
     # Insider Trades
     # ------------------------------------------------------------------
 
+    _INSIDER_TRADES_MAX_PAGES = 40  # safety cap: 40 * 250 = 10,000 rows scanned
+
     def get_insider_trades(
         self,
         ticker: str,
@@ -205,35 +199,57 @@ class FMPClient:
         start_date: str | None = None,
         limit: int = 1000,
     ) -> list[InsiderTrade]:
-        """Fetch insider trades, filtered client-side to [start_date, end_date]."""
-        rows = self._paginate("/insider-trading/search", {"symbol": ticker}, limit * 2)
+        """Fetch insider trades, filtered client-side to [start_date, end_date].
+
+        FMP's /insider-trading/search has no date-range params and returns
+        newest-first, so a fixed row-count cap (the generic _paginate helper)
+        would silently return [] whenever end_date is far enough in the past
+        that the cap is exhausted before reaching it. Instead this walks
+        pages until a row older than start_date is seen — since the feed is
+        newest-first, every later row is older still, so that's a safe stop
+        — or the feed itself is exhausted (a short page), with a page-count
+        safety cap so a ticker with no data in range can't page forever.
+        """
         out: list[InsiderTrade] = []
-        for r in rows:
-            filing_date = r.get("filingDate")
-            if not filing_date:
-                continue
-            if filing_date > end_date:
-                continue
-            if start_date is not None and filing_date < start_date:
-                continue
-            owner = (r.get("typeOfOwner") or "").lower()
-            shares = r.get("securitiesTransacted")
-            price = r.get("price")
-            out.append(InsiderTrade(
-                ticker=r.get("symbol", ticker),
-                name=r.get("reportingName", ""),
-                filing_date=filing_date,
-                is_board_director="director" in owner,
-                title=r.get("typeOfOwner"),
-                transaction_date=r.get("transactionDate"),
-                transaction_type=r.get("transactionType"),
-                transaction_shares=shares,
-                transaction_price_per_share=price,
-                transaction_value=(shares * price) if shares is not None and price is not None else None,
-                shares_owned_after_transaction=r.get("securitiesOwned"),
-                security_title=r.get("securityName"),
-            ))
-            if len(out) >= limit:
+        page_size = 250
+        for page in range(self._INSIDER_TRADES_MAX_PAGES):
+            rows = self._get("/insider-trading/search", {
+                "symbol": ticker, "page": page, "limit": page_size,
+            })
+            if not rows:
+                break
+            exhausted = len(rows) < page_size
+            for r in rows:
+                filing_date = r.get("filingDate")
+                if not filing_date:
+                    continue
+                if start_date is not None and filing_date < start_date:
+                    exhausted = True
+                    break
+                if filing_date > end_date:
+                    continue
+                owner = (r.get("typeOfOwner") or "").lower()
+                shares = r.get("securitiesTransacted")
+                price = r.get("price")
+                out.append(InsiderTrade(
+                    ticker=r.get("symbol", ticker),
+                    name=r.get("reportingName", ""),
+                    filing_date=filing_date,
+                    is_board_director="director" in owner,
+                    title=r.get("typeOfOwner"),
+                    transaction_date=r.get("transactionDate"),
+                    transaction_type=r.get("transactionType"),
+                    transaction_shares=shares,
+                    transaction_price_per_share=price,
+                    transaction_value=(
+                        shares * price) if shares is not None and price is not None else None,
+                    shares_owned_after_transaction=r.get("securitiesOwned"),
+                    security_title=r.get("securityName"),
+                ))
+                if len(out) >= limit:
+                    exhausted = True
+                    break
+            if exhausted:
                 break
         return out
 
@@ -373,7 +389,13 @@ class FMPClient:
                     f"{method} {path} failed: {exc}", path=path,
                 ) from exc
 
-            if resp.status_code == 429 and delay is not None:
+            if resp.status_code == 429:
+                if delay is None:  # last attempt — no retries left
+                    raise FMPClientError(
+                        f"{method} {path} rate limited (429) after "
+                        f"{len(self._RETRY_DELAYS)} retries",
+                        status_code=429, path=path,
+                    )
                 logger.info(
                     "Rate limited (429), retrying in %ds (attempt %d/%d)",
                     delay, attempt + 1, len(self._RETRY_DELAYS),
@@ -391,11 +413,6 @@ class FMPClient:
                 )
 
             return resp
-
-        raise FMPClientError(
-            f"{method} {path} rate limited (429) after {len(self._RETRY_DELAYS)} retries",
-            status_code=429, path=path,
-        )
 
 
 def _merge_metrics_row(

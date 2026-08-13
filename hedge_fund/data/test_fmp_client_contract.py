@@ -182,11 +182,12 @@ def test_financial_metrics_merges_the_three_endpoints_by_date(client):
 
 
 def test_insider_trades_excludes_rows_outside_the_date_window(client):
+    # Newest-first, matching FMP's actual ordering.
     rows = [
-        {"symbol": "AAPL", "filingDate": "2024-01-01", "reportingName": "Too Early"},
-        {"symbol": "AAPL", "filingDate": "2024-03-01", "reportingName": "In Window"},
         {"symbol": "AAPL", "filingDate": "2024-07-01", "reportingName": "Too Late"},
         {"symbol": "AAPL", "filingDate": None, "reportingName": "No Filing Date"},
+        {"symbol": "AAPL", "filingDate": "2024-03-01", "reportingName": "In Window"},
+        {"symbol": "AAPL", "filingDate": "2024-01-01", "reportingName": "Too Early"},
     ]
     _stub(client, [_FakeResponse(200, rows)])
 
@@ -194,6 +195,48 @@ def test_insider_trades_excludes_rows_outside_the_date_window(client):
         "AAPL", end_date="2024-06-30", start_date="2024-02-01")
 
     assert [t.name for t in trades] == ["In Window"]
+
+
+def test_insider_trades_walks_past_recent_pages_to_reach_an_old_window(client):
+    """Regression: FMP's insider-trading endpoint has no date-range params
+    and returns newest-first. A ticker with 250+ recent filings must not
+    make old end_date/start_date windows return [] just because the first
+    page is entirely newer than the window — the client should keep
+    walking pages until it reaches (or runs past) the window."""
+    recent_page = [
+        {"symbol": "AAPL", "filingDate": "2024-01-01", "reportingName": f"Recent {i}"}
+        for i in range(250)
+    ]
+    old_page = [
+        {"symbol": "AAPL", "filingDate": "2014-06-01", "reportingName": "In Window"},
+        {"symbol": "AAPL", "filingDate": "2013-01-01", "reportingName": "Too Old"},
+    ]
+    calls = _stub(client, [_FakeResponse(200, recent_page), _FakeResponse(200, old_page)])
+
+    trades = client.get_insider_trades(
+        "AAPL", end_date="2015-01-01", start_date="2014-01-01")
+
+    assert [t.name for t in trades] == ["In Window"]
+    assert len(calls) == 2
+    assert calls[0]["params"]["page"] == 0
+    assert calls[1]["params"]["page"] == 1
+
+
+def test_insider_trades_stops_once_a_page_scans_past_start_date(client):
+    """Once a row older than start_date is seen, every later row (feed is
+    newest-first) is older still — the walk should stop there rather than
+    keep paging for no reason."""
+    rows = [
+        {"symbol": "AAPL", "filingDate": "2024-03-01", "reportingName": "In Window"},
+        {"symbol": "AAPL", "filingDate": "2024-01-01", "reportingName": "Too Old"},
+    ]
+    calls = _stub(client, [_FakeResponse(200, rows)])
+
+    trades = client.get_insider_trades(
+        "AAPL", end_date="2024-06-30", start_date="2024-02-01")
+
+    assert [t.name for t in trades] == ["In Window"]
+    assert len(calls) == 1
 
 
 def test_insider_trades_keeps_a_zero_price_transaction_value(client):

@@ -25,6 +25,10 @@ class CountingClient:
         return 3.0e12
 
 
+class OtherCountingClient(CountingClient):
+    """A second provider with the same interface, for cache-isolation tests."""
+
+
 def test_cache_hit_skips_wrapped_client(tmp_path):
     inner = CountingClient()
     fd = CachedDataClient(inner, cache_dir=tmp_path)
@@ -85,6 +89,21 @@ def test_scalar_cached(tmp_path):
     assert fd.get_market_cap("AAPL", "2024-12-31") == 3.0e12
     assert fd.get_market_cap("AAPL", "2024-12-31") == 3.0e12
     assert inner.calls == 1
+
+
+def test_different_providers_dont_share_cache_entries(tmp_path):
+    """Regression: switching the wrapped DataClient (e.g. FDClient ->
+    FMPClient) must not silently serve the old provider's cached rows for
+    the same (method, params) — the two providers can shape identical
+    calls differently."""
+    a = CountingClient()
+    b = OtherCountingClient()
+
+    CachedDataClient(a, cache_dir=tmp_path).get_market_cap("AAPL", "2024-12-31")
+    CachedDataClient(b, cache_dir=tmp_path).get_market_cap("AAPL", "2024-12-31")
+
+    assert a.calls == 1
+    assert b.calls == 1  # not served from a's cache entry
 
 
 def test_non_ascii_text_round_trips(tmp_path):
