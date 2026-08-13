@@ -174,7 +174,7 @@ def test_prompt_and_response_persisted(tmp_path):
 
     records = list((tmp_path / "llm").glob("*.json"))
     assert len(records) == 1
-    record = json.loads(records[0].read_text())
+    record = json.loads(records[0].read_text(encoding="utf-8"))
     assert record["agent"] == "buffett"
     assert "You are Warren Buffett" in record["system"]
     assert "2024-12-31" in record["user"]  # the rendered snapshot
@@ -188,7 +188,7 @@ def test_failed_parse_still_persists_response(tmp_path):
 
     records = list((tmp_path / "llm").glob("*.json"))
     assert len(records) == 1
-    record = json.loads(records[0].read_text())
+    record = json.loads(records[0].read_text(encoding="utf-8"))
     assert record["response"] == "garbage"
     assert "parse_error" in record
 
