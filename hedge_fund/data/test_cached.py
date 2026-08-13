@@ -85,3 +85,33 @@ def test_scalar_cached(tmp_path):
     assert fd.get_market_cap("AAPL", "2024-12-31") == 3.0e12
     assert fd.get_market_cap("AAPL", "2024-12-31") == 3.0e12
     assert inner.calls == 1
+
+
+def test_non_ascii_text_round_trips(tmp_path):
+    """Curly quotes/em-dashes (common in LLM-authored text) must survive a
+    cache write + read unmangled — regression for the cp1252-on-Windows
+    default-encoding bug."""
+    facts = CompanyFacts(ticker="AAPL", name="Eli Lilly’s — profile", sector="Tech")
+    inner = CountingClient(facts=facts)
+    fd = CachedDataClient(inner, cache_dir=tmp_path)
+
+    fd.get_company_facts("AAPL")
+    reread = fd.get_company_facts("AAPL")
+
+    assert reread.name == "Eli Lilly’s — profile"
+    assert inner.calls == 1
+
+
+def test_non_utf8_entry_is_treated_as_a_cache_miss(tmp_path):
+    """A cache file corrupted by the pre-fix cp1252 write path must not
+    crash the client — it should be treated like any other corrupt/missing
+    entry and refetched from the wrapped client."""
+    inner = CountingClient()
+    fd = CachedDataClient(inner, cache_dir=tmp_path)
+    fd.get_market_cap("AAPL", "2024-12-31")
+
+    [cache_file] = list(tmp_path.glob("*.json"))
+    cache_file.write_bytes(b'{"data": 3.0e12, "junk": "\x92broken\x92"}')
+
+    assert fd.get_market_cap("AAPL", "2024-12-31") == 3.0e12
+    assert inner.calls == 2

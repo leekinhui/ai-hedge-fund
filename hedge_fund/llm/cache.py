@@ -38,7 +38,7 @@ class PromptCache:
             return None
         try:
             return json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
             return None  # corrupt cache entry -> treat as miss, will be rewritten
 
     def put(self, key: str, record: dict) -> None:

@@ -123,7 +123,7 @@ class CachedDataClient:
             return None
         try:
             return json.loads(path.read_text(encoding="utf-8"))
-        except (json.JSONDecodeError, OSError):
+        except (json.JSONDecodeError, OSError, UnicodeDecodeError):
             return None  # corrupt entry -> miss; rewritten on fetch
 
     def _write(self, key: str, payload: dict) -> None:
