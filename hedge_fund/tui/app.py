@@ -568,7 +568,7 @@ def _summarize(path: Path, mtime: float) -> dict | None:
             "as_of": d["as_of"], "nav": d["nav"],
             "n_orders": len(d.get("orders", [])),
         }
-    except (json.JSONDecodeError, KeyError, OSError):
+    except (json.JSONDecodeError, KeyError, OSError, UnicodeDecodeError):
         return None
 
 
