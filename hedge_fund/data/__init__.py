@@ -1,4 +1,4 @@
-"""v2 data pipeline — data provider protocol, FD client, and response models."""
+"""v2 data pipeline — data provider protocol, FMP client, and response models."""
 
 from hedge_fund.data.cached import CachedDataClient
 from hedge_fund.data.client import FDClient, FDClientError
